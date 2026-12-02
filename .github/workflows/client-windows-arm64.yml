@@ -94,6 +94,11 @@ jobs:
             }
           }
           if (!(Test-Path -LiteralPath (Join-Path $release 'data'))) { throw "Flutter data directory is missing" }
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            $source = Join-Path $env:WINDIR "System32\$dll"
+            if (!(Test-Path -LiteralPath $source)) { throw "$dll is missing from the runner" }
+            Copy-Item -LiteralPath $source -Destination $release
+          }
           $zip = 'agent-code-client-windows-arm64.zip'
           if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
           Compress-Archive -Path (Join-Path $release '*') -DestinationPath $zip
