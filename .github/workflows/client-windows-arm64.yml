@@ -13,14 +13,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Flutter does not publish an arm64 SDK archive for 3.44.0. The x64 SDK
-      # runs under Windows emulation; flutter build windows still targets arm64
-      # because it detects the arm64 host (see build_windows.dart).
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.44.0'
-          architecture: x64
+      # No arm64 Flutter SDK archive is published for 3.44.0. Cloning the SDK
+      # on the arm64 host makes Dart report Abi.windowsArm64, so
+      # `flutter build windows` targets arm64 instead of the emulated x64 ABI.
+      - name: Install Flutter SDK from source (ARM64 host)
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP 'flutter'
+          git clone --depth 1 --branch 3.44.0 https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE -ne 0) { throw "Flutter clone failed" }
+          "$sdk\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:PATH = "$sdk\bin;$env:PATH"
+          flutter --version
+          if ($LASTEXITCODE -ne 0) { throw "Flutter bootstrap failed" }
+          flutter precache --windows
+          if ($LASTEXITCODE -ne 0) { throw "Flutter windows precache failed" }
+          flutter config --enable-windows-desktop
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -30,6 +38,7 @@ jobs:
         shell: pwsh
         run: |
           cargo build --release --locked --target aarch64-pc-windows-msvc -p agent-code
+          if ($LASTEXITCODE -ne 0) { throw "agent build failed" }
           $exe = 'target/aarch64-pc-windows-msvc/release/agent.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw "agent.exe was not produced" }
           $reader = [IO.BinaryReader]::new([IO.File]::OpenRead((Resolve-Path -LiteralPath $exe).Path))
@@ -45,22 +54,30 @@ jobs:
         shell: pwsh
         working-directory: client
         run: |
-          flutter config --enable-windows-desktop
           flutter pub get
+          if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed" }
           if (!(Test-Path -LiteralPath 'windows')) {
             flutter create --platforms=windows --project-name agent_code_client_app --org com.avala .
+            if ($LASTEXITCODE -ne 0) { throw "flutter create failed" }
           }
 
       - name: Build Flutter client (ARM64)
         shell: pwsh
         working-directory: client
-        run: flutter build windows --release
+        run: |
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { throw "Flutter build failed" }
 
       - name: Verify and package
         shell: pwsh
         run: |
-          $release = 'client/build/windows/runner/Release'
-          if (!(Test-Path -LiteralPath $release)) { throw "Flutter build output is missing" }
+          $candidates = @(
+            'client/build/windows/arm64/runner/Release',
+            'client/build/windows/x64/runner/Release'
+          )
+          $release = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$release) { throw "Flutter build output is missing" }
+          Write-Output "Flutter output: $release"
           Copy-Item -LiteralPath 'target/aarch64-pc-windows-msvc/release/agent.exe' -Destination $release
           foreach ($name in 'agent_code_client_app.exe', 'agent.exe') {
             $exe = Join-Path $release $name
@@ -72,7 +89,9 @@ jobs:
               $machine = $reader.ReadUInt16()
             } finally { $reader.Dispose() }
             Write-Output ("$name machine: 0x{0:X4}" -f $machine)
-            if ($machine -ne 0xaa64) { throw "$name is not ARM64: 0x$('{0:X4}' -f $machine)" }
+            if ($machine -ne 0xaa64) {
+              throw ("{0} is not ARM64: 0x{1:X4}" -f $name, $machine)
+            }
           }
           if (!(Test-Path -LiteralPath (Join-Path $release 'data'))) { throw "Flutter data directory is missing" }
           $zip = 'agent-code-client-windows-arm64.zip'
