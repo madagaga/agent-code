@@ -1,0 +1,83 @@
+name: Client Windows ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build agent + Flutter client (windows/arm64)
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.44.0'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+
+      - name: Build agent.exe (ARM64)
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target aarch64-pc-windows-msvc -p agent-code
+          $exe = 'target/aarch64-pc-windows-msvc/release/agent.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw "agent.exe was not produced" }
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead((Resolve-Path -LiteralPath $exe).Path))
+          try {
+            $reader.BaseStream.Position = 0x3c
+            $reader.BaseStream.Position = $reader.ReadUInt32() + 4
+            $machine = $reader.ReadUInt16()
+          } finally { $reader.Dispose() }
+          Write-Output ("agent.exe machine: 0x{0:X4}" -f $machine)
+          if ($machine -ne 0xaa64) { throw ('agent.exe is not ARM64: 0x{0:X4}' -f $machine) }
+
+      - name: Prepare Flutter Windows project
+        shell: pwsh
+        working-directory: client
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          if (!(Test-Path -LiteralPath 'windows')) {
+            flutter create --platforms=windows --project-name agent_code_client_app --org com.avala .
+          }
+
+      - name: Build Flutter client (ARM64)
+        shell: pwsh
+        working-directory: client
+        run: flutter build windows --release
+
+      - name: Verify and package
+        shell: pwsh
+        run: |
+          $release = 'client/build/windows/runner/Release'
+          if (!(Test-Path -LiteralPath $release)) { throw "Flutter build output is missing" }
+          Copy-Item -LiteralPath 'target/aarch64-pc-windows-msvc/release/agent.exe' -Destination $release
+          foreach ($name in 'agent_code_client_app.exe', 'agent.exe') {
+            $exe = Join-Path $release $name
+            if (!(Test-Path -LiteralPath $exe)) { throw "$exe is missing" }
+            $reader = [IO.BinaryReader]::new([IO.File]::OpenRead((Resolve-Path -LiteralPath $exe).Path))
+            try {
+              $reader.BaseStream.Position = 0x3c
+              $reader.BaseStream.Position = $reader.ReadUInt32() + 4
+              $machine = $reader.ReadUInt16()
+            } finally { $reader.Dispose() }
+            Write-Output ("$name machine: 0x{0:X4}" -f $machine)
+            if ($machine -ne 0xaa64) { throw "$name is not ARM64: 0x$('{0:X4}' -f $machine)" }
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $release 'data'))) { throw "Flutter data directory is missing" }
+          $zip = 'agent-code-client-windows-arm64.zip'
+          if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+          Compress-Archive -Path (Join-Path $release '*') -DestinationPath $zip
+          Get-Item -LiteralPath $zip | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-code-client-windows-arm64
+          path: agent-code-client-windows-arm64.zip
+          if-no-files-found: error

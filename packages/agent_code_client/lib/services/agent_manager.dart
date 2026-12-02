@@ -19,6 +19,11 @@ class AgentManager {
   final Map<int, Process> _processes = {};
   final Map<int, AgentInstance> _instances = {};
 
+  /// Path to an agent binary bundled with the desktop client.
+  final String? bundledPath;
+
+  AgentManager({this.bundledPath});
+
   /// Well-known locations for the agent binary.
   static const _binaryPaths = [
     // Bundled inside .app (macOS)
@@ -51,7 +56,7 @@ class AgentManager {
   /// and writes both to a lockfile. We read the lockfile to get the port
   /// and token, then health check before returning.
   Future<AgentInstance> spawn(String cwd, {String? bundledPath}) async {
-    final binary = findBinary(bundledPath: bundledPath);
+    final binary = findBinary(bundledPath: bundledPath ?? this.bundledPath);
     if (binary == null) {
       throw AgentManagerException(
         'Agent binary not found. Install via: cargo install agent-code',
@@ -60,7 +65,7 @@ class AgentManager {
 
     final process = await Process.start(
       binary,
-      ['serve', '--port', '0', '-C', cwd],
+      ['--serve', '--port', '0', '-C', cwd],
       mode: ProcessStartMode.normal,
     );
 
@@ -189,9 +194,8 @@ class AgentManager {
         // Validate port.
         if (instance.port < 1024) continue;
 
-        // Check process alive (POSIX signal 0).
-        final result = Process.runSync('kill', ['-0', '${instance.pid}']);
-        if (result.exitCode != 0) {
+        // Check process alive without relying on POSIX tools.
+        if (!_isProcessAlive(instance.pid)) {
           // Stale lockfile, clean up.
           entry.deleteSync();
           continue;
@@ -220,8 +224,20 @@ class AgentManager {
       final home = Platform.environment['HOME'];
       final base = xdg ?? (home != null ? '$home/.cache' : null);
       if (base != null) return '$base/agent-code/bridge';
+    } else if (Platform.isWindows) {
+      final local = Platform.environment['LOCALAPPDATA'];
+      if (local != null) return '$local/agent-code/bridge';
     }
     return null;
+  }
+
+  static bool _isProcessAlive(int pid) {
+    if (Platform.isWindows) {
+      final result = Process.runSync('tasklist', ['/FI', 'PID eq $pid', '/NH']);
+      return result.exitCode == 0 && '${result.stdout}'.contains('$pid');
+    }
+    final result = Process.runSync('kill', ['-0', '$pid']);
+    return result.exitCode == 0;
   }
 }
 

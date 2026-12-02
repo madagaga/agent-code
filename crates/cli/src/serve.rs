@@ -339,7 +339,10 @@ pub async fn run_server(engine: QueryEngine, port: u16) -> anyhow::Result<()> {
     let actual_port = listener.local_addr()?.port();
 
     // Write lock file with actual port and auth token.
-    let lock_file = agent_code_lib::services::bridge::write_lock_file(actual_port, &cwd).ok();
+    let lock_file = agent_code_lib::services::bridge::write_lock_file(
+        actual_port, &cwd, &auth_token,
+    )
+    .ok();
 
     eprintln!("agent-code server listening on http://127.0.0.1:{actual_port}");
     eprintln!("POST /message    — send a prompt");

@@ -46,7 +46,7 @@ pub struct BridgeMessageRequest {
 }
 
 /// Write the bridge lock file so IDE extensions can find us.
-pub fn write_lock_file(port: u16, cwd: &str) -> Result<PathBuf, String> {
+pub fn write_lock_file(port: u16, cwd: &str, token: &str) -> Result<PathBuf, String> {
     let lock_dir = dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("/tmp"))
         .join("agent-code")
@@ -61,6 +61,7 @@ pub fn write_lock_file(port: u16, cwd: &str) -> Result<PathBuf, String> {
         "port": port,
         "pid": std::process::id(),
         "cwd": cwd,
+        "token": token,
         "started_at": chrono::Utc::now().to_rfc3339(),
     });
 

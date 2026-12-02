@@ -11,7 +11,7 @@ The Rust CLI (`crates/cli`) and this client are independent surfaces over the sa
 | macOS    | ✅     | `client/macos/` |
 | Linux    | ✅     | `client/linux/` |
 | Web      | ✅     | `client/web/` |
-| Windows  | ❌     | not yet — contributions welcome |
+| Windows  | 🛠️     | ARM64 build via `.github/workflows/client-windows-arm64.yml` |
 
 ## Stack
 
